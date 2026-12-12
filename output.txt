@@ -1,0 +1,25 @@
+[  1%] Built target settingsgen
+[  1%] Built target table_settings
+-- Version string: 20261121-master-g3b54ecb0b9
+-- Generating rev.cpp
+-- Generating CPackProperties.cmake
+-- Generating Doxyfile
+-- Generating Doxyfile_AI
+-- Generating Doxyfile_GS
+[  1%] Built target find_version
+[  1%] Built target script_window
+[  9%] Built target script_ai
+[  9%] Built target script_ai_includes
+[ 17%] Built target script_game
+[ 17%] Built target script_game_includes
+[ 25%] Built target script_template
+[ 26%] Built target strgen
+[ 33%] Built target language_files
+[ 34%] Built target table_strings
+[ 90%] Built target openttd_lib
+[ 92%] Built target baseset_files
+[ 93%] Built target ai_compat_files
+[ 95%] Built target gs_compat_files
+[ 96%] Built target media_files
+[ 96%] Built target desktop_file
+[ 96%] Linking CXX executable openttd

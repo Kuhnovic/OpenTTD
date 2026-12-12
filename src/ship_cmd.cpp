@@ -470,37 +470,38 @@ static void ShipArrivesAt(const Vehicle *v, Station *st)
  * @param tracks Available track choices on \a tile
  * @return Track to choose, or Track::Invalid when to reverse.
  */
-static Track ChooseShipTrack(Ship *v, TileIndex tile, TrackBits tracks)
+static Trackdir ChooseShipTrackdir(Ship *v, TileIndex tile, TrackBits tracks)
 {
 	bool path_found = true;
-	Track track;
+	Trackdir trackdir;
 
 	if (v->dest_tile == INVALID_TILE) {
 		/* No destination, don't invoke pathfinder. */
-		track = TrackBitsToTrack(v->state);
-		if (!IsDiagonalTrack(track)) track = TrackToOppositeTrack(track);
-		if (!tracks.Test(track)) track = FindFirstTrack(tracks);
-		path_found = false;
+		//track = TrackBitsToTrack(v->state);
+		//if (!IsDiagonalTrack(track)) track = TrackToOppositeTrack(track);
+		//if (!tracks.Test(track)) track = FindFirstTrack(tracks);
+		//path_found = false;
+		assert(false); // TODO FIX THIS LATER
 	} else {
 		/* Attempt to follow cached path. */
 		if (!v->path.empty()) {
-			track = TrackdirToTrack(v->path.back().trackdir);
+			trackdir = v->path.back().trackdir;
 
-			if (tracks.Test(track)) {
+			if (IsValidTrackdir(trackdir) && tracks.Test(TrackdirToTrack(trackdir))) {
 				v->path.pop_back();
 				/* HandlePathfindResult() is not called here because this is not a new pathfinder result. */
-				return track;
+				return trackdir;
 			}
 
 			/* Cached path is invalid so continue with pathfinder. */
 			v->path.clear();
 		}
 
-		track = YapfShipChooseTrack(v, tile, path_found, v->path);
+		return YapfShipChooseTrackdir(v, tile, path_found, v->path);
 	}
 
 	v->HandlePathfindingResult(path_found);
-	return track;
+	return trackdir;
 }
 
 /**
@@ -601,7 +602,8 @@ static void ReverseShipIntoTrackdir(Ship *v, Trackdir trackdir)
 	v->state = TrackdirBitsToTrackBits(TrackdirToTrackdirBits(trackdir));
 
 	/* Double-ended ships can instantly "turn" 180 degrees by switching which end is forward-facing. */
-	if (v->GetEngine()->info.extra_flags.Test(ExtraEngineFlag::IsDoubleEnded)) {
+	//if (v->GetEngine()->info.extra_flags.Test(ExtraEngineFlag::IsDoubleEnded)) {
+	{
 		v->rotation = ReverseDir(v->rotation);
 		v->flags.Flip(VehicleShipFlag::SecondEndFacingForward);
 	}
@@ -621,7 +623,8 @@ static void ReverseShip(Ship *v)
 	v->direction = ReverseDir(v->direction);
 
 	/* Double-ended ships can instantly "turn" 180 degrees by switching which end is forward-facing. */
-	if (v->GetEngine()->info.extra_flags.Test(ExtraEngineFlag::IsDoubleEnded)) {
+	//if (v->GetEngine()->info.extra_flags.Test(ExtraEngineFlag::IsDoubleEnded)) {
+	{
 		v->rotation = ReverseDir(v->rotation);
 		v->flags.Flip(VehicleShipFlag::SecondEndFacingForward);
 	}
@@ -742,8 +745,13 @@ static void ShipController(Ship *v)
 				}
 
 				/* Choose a direction, and continue if we find one */
-				const Track track = ChooseShipTrack(v, gp.new_tile, tracks);
-				if (!IsValidTrack(track)) return ReverseShip(v);
+				const Trackdir trackdir = ChooseShipTrackdir(v, gp.new_tile, tracks);
+				if (!IsValidTrackdir(trackdir)) return ReverseShip(v);
+
+				const TrackdirBits reachable_dirs = DiagdirReachesTrackdirs(diagdir);
+				if (!reachable_dirs.Test(trackdir)) 
+					return ReverseShipIntoTrackdir(v, trackdir);
+				const Track track = TrackdirToTrack(trackdir);
 
 				/* Update XY to reflect the entrance to the new tile, and select the direction to use */
 				Direction chosen_dir = VehicleEnterTileCoordinates(gp, diagdir, track);

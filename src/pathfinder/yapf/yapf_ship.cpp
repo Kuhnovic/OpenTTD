@@ -21,9 +21,52 @@
 #include "../../viewport_func.h"
 
 constexpr int NUMBER_OR_WATER_REGIONS_LOOKAHEAD = 4;
-constexpr int MAX_SHIP_PF_NODES = (NUMBER_OR_WATER_REGIONS_LOOKAHEAD + 1) * WATER_REGION_NUMBER_OF_TILES * 4; ///< 4 possible exit dirs per tile.
+constexpr int MAX_SHIP_PF_NODES = (NUMBER_OR_WATER_REGIONS_LOOKAHEAD + 1) * WATER_REGION_NUMBER_OF_TILES * 12; ///< 12 possible exit dirs per tile.
 
 constexpr int SHIP_LOST_PATH_LENGTH = 8; ///< The length of the (aimless) path assigned when a ship is lost.
+
+/** YAPF origin provider base class - used when origin is one tile / multiple trackdirs */
+template <class Types>
+class CYapfOriginShip {
+public:
+	typedef typename Types::Tpf Tpf; ///< the pathfinder class (derived from THIS class)
+	typedef typename Types::NodeList::Item Node; ///< this will be our node type
+	typedef typename Node::Key Key; ///< key to hash tables
+
+protected:
+	/** @copydoc CYapfBaseT::Yapf */
+	inline Tpf &Yapf()
+	{
+		return *static_cast<Tpf *>(this);
+	}
+
+public:
+	/**
+	 * Set origin tile / trackdir mask.
+	 * @param tile The start tile.
+	 * @param trackdirs The start track directions.
+	 */
+	void SetOrigin(TileIndex tile, TrackdirBits forward_dirs, TrackdirBits reverse_dirs)
+	{
+		bool is_choice = forward_dirs.Count() + reverse_dirs.Count() > 1;
+		// TODO ensure no overlaps
+		for (Trackdir td : forward_dirs) {
+			Node &node = Yapf().CreateNewNode();
+			node.Set(nullptr, tile, td, is_choice);
+			node.key.backwards = false;
+			Yapf().AddStartupNode(node);
+		}
+		for (Trackdir td : reverse_dirs) {
+			Node &node = Yapf().CreateNewNode();
+			node.Set(nullptr, tile, td, is_choice);
+			node.cost = 1000;
+			node.estimate = node.cost;
+			node.key.backwards = true;
+			Yapf().AddStartupNode(node);
+		}
+	}
+};
+
 
 template <class Types>
 class CYapfDestinationTileWaterT {
@@ -129,18 +172,60 @@ public:
 	/** @copydoc CYapfBaseT::PfFollowNodeFunc */
 	inline void PfFollowNode(Node &old_node)
 	{
-		DEBUG_DrawTrack(old_node.key.tile, TrackdirToTrack(old_node.key.td), DebugColor::Gray, -100);
+		//DEBUG_DrawTrack(old_node.key.tile, TrackdirToTrack(old_node.key.td), DebugColor::Gray, -100);
 
+		
 		TrackFollower follower{Yapf().GetVehicle()};
 		if (follower.Follow(old_node.key.tile, old_node.key.td)) {
 			if (this->water_region_corridor.empty()
 					|| std::ranges::find(this->water_region_corridor, GetWaterRegionInfo(follower.new_tile)) != this->water_region_corridor.end()) {
-				Yapf().AddMultipleNodes(&old_node, follower);
 
-				for (Trackdir trackdir : follower.new_td_bits) {
-					DEBUG_DrawTrack(follower.new_tile, TrackdirToTrack(trackdir), DebugColor::Blue, -200);
+				//Yapf().AddMultipleNodes(&old_node, follower);
+
+
+				
+				bool from_backwards = false;
+				if (old_node.key.backwards == false) {
+					CYapfShipNode* p = old_node.parent;
+					while (p && p->parent) {
+						if (p->key.backwards) from_backwards = true;
+						p = p->parent;
+					}
+				}
+
+
+				//bool is_choice = tf.new_td_bits.Count() > 1;
+				for (Trackdir td : follower.new_td_bits) {
+					Node &n = Yapf().CreateNewNode();
+					n.Set(&old_node, follower.new_tile, td, true); // always a choice due to reverse
+					n.key.backwards = old_node.key.backwards;
+					
+
+					
+					if (Yapf().AddNewNode(n, follower))
+						DEBUG_DrawTrack(follower.new_tile, TrackdirToTrack(td), from_backwards ? DebugColor::Black : DebugColor::Blue, from_backwards ? 0 : -200);
+						//DEBUG_DrawTrack(follower.new_tile, TrackdirToTrack(td), DebugColor::Blue, -200);
 				}
 			}
+		}
+
+		if (old_node.key.backwards) {
+
+			//int parent_count = 1;
+			CYapfShipNode* p = old_node.parent;
+			while (p && p->parent) {
+				p = p->parent;
+				//parent_count++;
+			}
+			//if (parent_count > 9) return;
+
+
+			TrackFollower dummy_follower;
+			Node &n = Yapf().CreateNewNode();
+			n.Set(&old_node, old_node.GetTile(), ReverseTrackdir(old_node.GetTrackdir()), true); // always a choice due to reverse
+			n.key.backwards = false;
+			if (Yapf().AddNewNode(n, dummy_follower))
+				DEBUG_DrawTrack(old_node.GetTile(), TrackdirToTrack(old_node.GetTrackdir()), DebugColor::Red, -100);
 		}
 	}
 
@@ -216,9 +301,11 @@ public:
 		return result;
 	}
 
-	static Trackdir ChooseShipTrack(const Ship *v, TileIndex tile, TrackdirBits forward_dirs, TrackdirBits reverse_dirs,
+	static Trackdir ChooseShipTrackdir(const Ship *v, TileIndex tile, TrackdirBits forward_dirs, TrackdirBits reverse_dirs,
 		bool &path_found, ShipPathCache &path_cache, Trackdir &best_origin_dir)
 	{
+		ShowCostOrIncomeAnimation(v->x_pos, v->y_pos, v->z_pos, 666);
+
 		const std::vector<WaterRegionPatchDesc> high_level_path = YapfShipFindWaterRegionPath(v, tile, NUMBER_OR_WATER_REGIONS_LOOKAHEAD + 1);
 		DEBUG_ClearDrawings();
 
@@ -238,7 +325,9 @@ public:
 			Tpf pf(MAX_SHIP_PF_NODES);
 
 			/* Set origin and destination nodes */
-			pf.SetOrigin(v->tile, forward_dirs | reverse_dirs);
+			if (!v->flags.Test(VehicleShipFlag::SecondEndFacingForward)) pf.SetOrigin(v->tile, forward_dirs, reverse_dirs);
+			if (v->flags.Test(VehicleShipFlag::SecondEndFacingForward)) pf.SetOrigin(v->tile, reverse_dirs, forward_dirs);
+
 			pf.SetDestination(v);
 			const bool is_intermediate_destination = static_cast<int>(high_level_path.size()) >= NUMBER_OR_WATER_REGIONS_LOOKAHEAD + 1;
 			if (is_intermediate_destination) pf.SetIntermediateDestination(high_level_path.back());
@@ -263,14 +352,16 @@ public:
 			const WaterRegionPatchDesc start_water_patch = high_level_path.front();
 			std::vector<std::tuple<Tile, Trackdir, DebugColor>> path_drawing;
 			while (node->parent) {
-				DEBUG_DrawTrack(node->GetTile(), TrackdirToTrack(node->GetTrackdir()), DebugColor::White, 1337);
+				//DEBUG_DrawTrack(node->GetTile(), TrackdirToTrack(node->GetTrackdir()), DebugColor::White, 1337);
 				const WaterRegionPatchDesc node_water_patch = GetWaterRegionPatchInfo(node->GetTile());
 
 				const bool node_water_patch_on_high_level_path = std::ranges::find(high_level_path, node_water_patch) != high_level_path.end();
-				const bool add_full_path = !is_intermediate_destination && node_water_patch != end_water_patch;
+				//const bool add_full_path = !is_intermediate_destination && node_water_patch != end_water_patch;
+				const bool add_full_path = false;
 
 				/* The cached path must always lead to a region patch that's on the high level path.
 				 * This is what can happen when that's not the case https://github.com/OpenTTD/OpenTTD/issues/12176. */
+				//if (add_full_path || !node_water_patch_on_high_level_path || node_water_patch == start_water_patch) {
 				if (add_full_path || !node_water_patch_on_high_level_path || node_water_patch == start_water_patch) {
 					path_cache.push_back(node->GetTrackdir());
 					path_drawing.push_back({ node->GetTile(), node->GetTrackdir(), node_water_patch_on_high_level_path ? DebugColor::Red : DebugColor::RedPulsating });
@@ -299,11 +390,11 @@ public:
 			path_drawing.pop_back();
 
 			/* Clear path cache when in final water region patch. This is to allow ships to spread over different docking tiles dynamically. */
-			if (start_water_patch == end_water_patch) path_cache.clear();
-			if (start_water_patch == end_water_patch) path_drawing.clear();
+			//if (start_water_patch == end_water_patch) path_cache.clear();
+			//if (start_water_patch == end_water_patch) path_drawing.clear();
 
 			for (const auto &[t, td, c] : path_drawing) {
-				DEBUG_DrawTrack(t, TrackdirToTrack(td), c, 1337);
+				//DEBUG_DrawTrack(t, TrackdirToTrack(td), c, 1337);
 			}
 
 			return result;
@@ -330,13 +421,13 @@ public:
 			const Trackdir reverse_dir = ReverseTrackdir(v->GetVehicleTrackdir());
 			const TrackdirBits forward_dirs = TrackdirToTrackdirBits(v->GetVehicleTrackdir());
 			const TrackdirBits reverse_dirs = TrackdirToTrackdirBits(reverse_dir);
-			(void)ChooseShipTrack(v, v->tile, forward_dirs, reverse_dirs, path_found, dummy_cache, best_origin_dir);
+			(void)ChooseShipTrackdir(v, v->tile, forward_dirs, reverse_dirs, path_found, dummy_cache, best_origin_dir);
 			return path_found && best_origin_dir == reverse_dir;
 		} else {
 			/* This gets called when a ship suddenly can't move forward, e.g. due to terraforming. */
 			const DiagDirection entry = ReverseDiagDir(VehicleExitDir(v->direction, v->state));
 			const TrackdirBits reverse_dirs = DiagdirReachesTrackdirs(entry) & GetTileTrackStatus(v->tile, TransportType::Water, RoadTramType::Invalid, entry).trackdirs;
-			(void)ChooseShipTrack(v, v->tile, {}, reverse_dirs, path_found, dummy_cache, best_origin_dir);
+			(void)ChooseShipTrackdir(v, v->tile, {}, reverse_dirs, path_found, dummy_cache, best_origin_dir);
 			*trackdir = path_found && best_origin_dir != Trackdir::Invalid ? best_origin_dir : GetRandomTrackdir(reverse_dirs);
 			return true;
 		}
@@ -426,6 +517,9 @@ public:
 			c += (TILE_HEIGHT * YAPF_TILE_LENGTH * canal_speed) / 128;
 		}
 
+		//if (n.key.backwards) c += YAPF_TILE_LENGTH * 10;
+		if (n.key.backwards) c += YAPF_TILE_LENGTH * 1;
+
 		/* Apply it. */
 		n.cost = n.parent->cost + c;
 		return true;
@@ -447,7 +541,7 @@ struct CYapfShip_TypesT {
 	/** Pathfinder components (modules). */
 	typedef CYapfBaseT<Types>                 PfBase;        ///< Base pathfinder class.
 	typedef CYapfFollowShipT<Types>           PfFollow;      ///< Node follower.
-	typedef CYapfOriginTileT<Types>           PfOrigin;      ///< Origin provider.
+	typedef CYapfOriginShip<Types>           PfOrigin;      ///< Origin provider.
 	typedef CYapfDestinationTileWaterT<Types> PfDestination; ///< Destination/distance provider.
 	typedef CYapfSegmentCostCacheNoneT<Types> PfCache;       ///< Segment cost cache provider.
 	typedef CYapfCostShipT<Types>             PfCost;        ///< Cost provider.
@@ -457,12 +551,29 @@ struct CYapfShip : CYapfT<CYapfShip_TypesT<CYapfShip>> {
 	explicit CYapfShip(int max_nodes) { this->max_search_nodes = max_nodes; }
 };
 
-Track YapfShipChooseTrack(const Ship *v, TileIndex tile, bool &path_found, ShipPathCache &path_cache)
+Trackdir YapfShipChooseTrackdir(const Ship *v, TileIndex tile, bool &path_found, ShipPathCache &path_cache)
 {
+	//if (v->flags.Test(VehicleShipFlag::SecondEndFacingForward)) return Trackdir::Invalid;
+
 	Trackdir best_origin_dir = Trackdir::Invalid;
 	const TrackdirBits origin_dirs = TrackdirToTrackdirBits(v->GetVehicleTrackdir());
-	const Trackdir td_ret = CYapfShip::ChooseShipTrack(v, tile, origin_dirs, {}, path_found, path_cache, best_origin_dir);
-	return (td_ret != Trackdir::Invalid) ? TrackdirToTrack(td_ret) : Track::Invalid;
+
+	TrackdirBits reverse_origin_dirs{};
+	if (v->flags.Test(VehicleShipFlag::SecondEndFacingForward)) {
+		//reverse_origin_dirs = TrackdirToTrackdirBits(ReverseTrackdir(v->GetVehicleTrackdir()));
+	}
+
+	const Trackdir td_ret = CYapfShip::ChooseShipTrackdir(v, tile, origin_dirs, reverse_origin_dirs, path_found, path_cache, best_origin_dir);
+
+
+	
+
+
+	if (v->flags.Test(VehicleShipFlag::SecondEndFacingForward)) {	
+		//path_cache.clear();
+	}
+
+	return td_ret;
 }
 
 bool YapfShipCheckReverse(const Ship *v, Trackdir *trackdir)

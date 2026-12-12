@@ -13,8 +13,38 @@
 #include "nodelist.hpp"
 #include "yapf_node.hpp"
 
+
+struct CYapfNodeKeyShip : public CYapfNodeKeyExitDir {
+	bool backwards = false;
+
+	inline int CalcHash() const
+	{
+		return to_underlying(this->exitdir) | (this->tile.base() << 2) | this->backwards << 31;
+	}
+
+	inline bool operator==(const CYapfNodeKeyShip &other) const
+	{
+		return this->tile == other.tile && this->td == other.td && other.backwards == this->backwards;
+	}
+};
+
+// struct CYapfNodeKeyShip : public CYapfNodeKeyTrackDir {
+// 	bool backwards = false;
+
+// 	inline int CalcHash() const
+// 	{
+// 		return to_underlying(this->td) | (this->tile.base() << 4) | this->backwards << 31;
+// 	}
+
+// 	inline bool operator==(const CYapfNodeKeyShip &other) const
+// 	{
+// 		return this->tile == other.tile && this->td == other.td && other.backwards == this->backwards;
+// 	}
+// };
+
 /** Yapf Node for ships */
-struct CYapfShipNode : CYapfNodeT<CYapfNodeKeyExitDir, CYapfShipNode> {
+//struct CYapfShipNode : CYapfNodeT<CYapfNodeKeyTrackDir, CYapfShipNode> {
+struct CYapfShipNode : CYapfNodeT<CYapfNodeKeyShip, CYapfShipNode> {
 };
 
 typedef NodeList<CYapfShipNode, 10, 12> CShipNodeList;

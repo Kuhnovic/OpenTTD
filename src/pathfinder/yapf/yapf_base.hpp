@@ -245,7 +245,7 @@ public:
 	 * @param n The node to add.
 	 * @param follower The track follower to keep calculate the cost with.
 	 */
-	void AddNewNode(Node &n, const TrackFollower &follower)
+	bool AddNewNode(Node &n, const TrackFollower &follower)
 	{
 		assert(n.parent != nullptr);
 
@@ -262,7 +262,7 @@ public:
 		if (valid) valid = Yapf().PfCalcEstimate(n);
 
 		/* have the cost or estimate callbacks marked this node as invalid? */
-		if (!valid) return;
+		if (!valid) return false;
 
 		/* The new node can be set as the best intermediate node only once we're
 		 * certain it will be finalized by being inserted into the open list. */
@@ -281,7 +281,7 @@ public:
 				this->nodes.InsertOpenNode(*open_node);
 				if (set_intermediate) this->best_intermediate_node = open_node;
 			}
-			return;
+			return false;
 		}
 
 		/* check new node against closed list */
@@ -300,12 +300,13 @@ public:
 				 *  - You have used negative cost penalty in some cases (cost bonus) */
 				NOT_REACHED();
 			}
-			return;
+			return false;
 		}
 		/* the new node is really new
 		 * add it to the open list */
 		this->nodes.InsertOpenNode(n);
 		if (set_intermediate) this->best_intermediate_node = &n;
+		return true;
 	}
 
 	const VehicleType * GetVehicle() const

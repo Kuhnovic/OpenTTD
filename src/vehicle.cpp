@@ -1094,7 +1094,7 @@ void CallVehicleTicks()
 		if (!IsLocalCompany()) continue;
 
 		if (res.Succeeded()) {
-			ShowCostOrIncomeAnimation(x, y, z, res.GetCost());
+			
 			continue;
 		}
 

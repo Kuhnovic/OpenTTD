@@ -25,7 +25,7 @@
  * @param path_cache Cache of a previously chosen path.
  * @return         the best trackdir for next turn or Track::Invalid if the path could not be found
  */
-Track YapfShipChooseTrack(const Ship *v, TileIndex tile, bool &path_found, ShipPathCache &path_cache);
+Trackdir YapfShipChooseTrackdir(const Ship *v, TileIndex tile, bool &path_found, ShipPathCache &path_cache);
 
 /**
  * Returns true if it is better to reverse the ship before leaving depot using YAPF.
